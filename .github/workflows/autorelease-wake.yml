@@ -1,0 +1,28 @@
+name: autorelease wake
+
+# GitHub turns off the schedules of a public repository after 60 days without activity, and does not turn
+# them back on. Queueing a release does. A file of its own, since a workflow that is off runs for nothing.
+
+on:
+  push:
+    branches: [autorelease]
+
+permissions:
+  actions: write
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Turn the schedule back on
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: repos/${{ github.repository }}/actions/workflows/autorelease.yml
+        run: |
+          state=$(gh api "$WORKFLOW" --jq .state)
+          echo "autorelease is $state"
+          # Not one turned off by hand.
+          if [ "$state" = disabled_inactivity ]; then
+            gh api -X PUT "$WORKFLOW/enable"
+          fi

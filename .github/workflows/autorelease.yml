@@ -1,0 +1,71 @@
+name: autorelease
+
+# Once a day, moves main forward to the autorelease branch and publishes, when there is anything new on
+# it. To queue a release: git push origin HEAD:autorelease
+
+on:
+  schedule:
+    # Off the hour, when scheduled runs are delayed the most.
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+# Never stopped between moving main and publishing it.
+concurrency:
+  group: ${{ github.workflow }}
+
+permissions:
+  # To push main.
+  contents: write
+  # To start the publish workflow.
+  actions: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Here because `if` cannot read secrets.
+    env:
+      TELEGRAM_TO: ${{ secrets.TELEGRAM_TO }}
+      TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          # All of every branch, to compare them.
+          fetch-depth: 0
+
+      - name: Move main to autorelease
+        id: move
+        run: |
+          if ! git rev-parse --quiet --verify origin/autorelease; then
+            echo "There is no autorelease branch."
+          elif git merge-base --is-ancestor origin/autorelease origin/main; then
+            echo "Nothing new."
+          else
+            # Refused when main has commits that autorelease does not.
+            git push origin origin/autorelease:refs/heads/main
+            echo "moved=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Started here, since a push made with the built-in token starts no workflow.
+      - name: Publish
+        if: ${{ steps.move.outputs.moved == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run publish.yml --ref main
+
+      # What was released is announced by the publish workflow.
+      - name: Notify Telegram on failure
+        if: ${{ failure() && env.TELEGRAM_TOKEN != '' && env.TELEGRAM_TO != '' }}
+        uses: appleboy/telegram-action@v1.0.1
+        with:
+          to: ${{ env.TELEGRAM_TO }}
+          token: ${{ env.TELEGRAM_TOKEN }}
+          format: markdown
+          disable_web_page_preview: true
+          message: |
+            ❌ *${{ github.repository }}* autorelease failed
+
+            ${{ steps.move.outcome == 'failure' && '`main` could not be moved to `autorelease`: it has commits that `autorelease` does not, or the push was refused.' || '`main` was moved, but publishing did not start. Run the publish workflow by hand.' }}
+            [View run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
